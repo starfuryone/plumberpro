@@ -1,11 +1,12 @@
-# Plumber WhatsApp AI Assistant
+# PlumberPro AI Assistant
 
-A 24/7 AI dispatcher for plumbing businesses. Replies on WhatsApp instantly, qualifies the job, gives a price range, and books the appointment — built on the Meta WhatsApp Cloud API + Claude.
+A 24/7 AI dispatcher for plumbing businesses. Replies via SMS instantly, qualifies the job, gives a price range, and books the appointment — built on Brevo SMS + Claude.
 
 ## Stack
 
 - **Node.js 18+** (Express)
-- **Meta WhatsApp Cloud API** (Graph API v19)
+- **Brevo SMS** (transactional SMS API + inbound webhook) — active channel
+- **Meta WhatsApp Cloud API** — code preserved (commented out) for later re-enable
 - **Anthropic Claude** (`@anthropic-ai/sdk`) — intent classification, extraction, smart replies
 - **PostgreSQL** — customers, conversations, jobs, availability, pricing
 
@@ -50,18 +51,25 @@ npm run db:init
 npm run dev    # (or `npm start` in prod)
 ```
 
-## Set up Meta WhatsApp Cloud API
+## Set up Brevo SMS
 
-1. Go to https://developers.facebook.com → create an app → add **WhatsApp** product.
-2. Under **WhatsApp → API Setup**, copy your **Phone number ID** and a **temporary access token** (generate a permanent one for production via a System User).
-3. Under **WhatsApp → Configuration → Webhook**:
-   - **Callback URL:** `https://your-domain.com/webhook/meta`
-   - **Verify token:** the same string you put in `META_VERIFY_TOKEN`
-   - Click **Verify and save**.
-4. Subscribe the webhook to the `messages` field.
-5. Add a recipient test number, then message it from WhatsApp.
+1. Sign in at https://app.brevo.com.
+2. Go to **SMTP & API → API keys** and create a key. Set it as `BREVO_API_KEY`.
+3. Set `BREVO_SMS_SENDER`:
+   - Alpha tag (e.g. `PlumberPro`, max 11 chars) where allowed by the country.
+   - For US/Canada, register a virtual number (E.164, e.g. `+15555550123`) under **SMS → Numbers**.
+4. Configure the **inbound SMS webhook**:
+   - **Webhook URL:** `https://your-domain.com/webhook/brevo-sms/<BREVO_INBOUND_SECRET>`
+   - Pick any long random string for `BREVO_INBOUND_SECRET` and put the same value in your `.env`.
+5. Test by sending an SMS to your Brevo number.
 
 > Behind a tunnel? Use `ngrok http 3000` and use the HTTPS URL as your Callback URL.
+
+### Re-enabling WhatsApp
+
+The WhatsApp/Meta integration is preserved (commented out) in `routes/webhook.js`
+and `services/whatsapp.js`. To re-enable: uncomment the block in
+`routes/webhook.js`, restore the Meta env vars in `.env`, and re-run.
 
 ## Test locally without WhatsApp
 
@@ -78,19 +86,20 @@ You should see a `reply` field with the dispatcher response, and the conversatio
 ## How it routes a message
 
 ```
-WhatsApp -> POST /webhook/meta
-         -> parseIncoming(body)
-         -> handleIncoming({ phone, text, name })
-            -> findOrCreateCustomer + getOrCreateConversation
-            -> escalation check (angry words / "human")
-            -> if mid-flow:    continueFlow(...)        (state machine)
-               else:           classifyIntent(text)
-                                 -> emergency       -> startEmergencyFlow
-                                 -> quote_request   -> handleQuote
-                                 -> booking_request -> startBookingFlow
-                                 -> general         -> ai.smartReply
-            -> saveConversation
-         -> sendMetaMessage(phone, reply)
+SMS (Brevo) -> POST /webhook/brevo-sms/<secret>
+            -> brevo.parseIncoming(body)
+            -> markMessageProcessed(messageId)   (idempotency)
+            -> handleIncoming({ phone, text, name })
+               -> findOrCreateCustomer + getOrCreateConversation
+               -> escalation check (angry words / "human")
+               -> if mid-flow:    continueFlow(...)        (state machine)
+                  else:           classifyIntent(text)
+                                    -> emergency       -> startEmergencyFlow
+                                    -> quote_request   -> handleQuote
+                                    -> booking_request -> startBookingFlow
+                                    -> general         -> ai.smartReply
+               -> saveConversation
+            -> brevo.sendBrevoSms(phone, reply)
 ```
 
 ## State machine

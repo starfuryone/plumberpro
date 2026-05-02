@@ -30,7 +30,9 @@ async function updateCustomerName(customerId, name) {
 }
 
 // ---------- Conversations ----------
-// Open = anything not 'closed'. We keep the most recently updated one.
+// Open = anything not 'closed'. The unique partial index on
+// (customer_id) WHERE state <> 'closed' guarantees at most one open
+// conversation per customer, even under concurrent webhook delivery.
 async function getOrCreateConversation(customerId) {
   const open = await query(
     `SELECT * FROM conversations
@@ -40,7 +42,6 @@ async function getOrCreateConversation(customerId) {
     [customerId],
   );
   if (open.rows.length) {
-    // Auto-expire stale sessions (>24h) per the guardrails in the spec.
     const updated = new Date(open.rows[0].updated_at).getTime();
     if (Date.now() - updated > 24 * 60 * 60 * 1000) {
       await query(
@@ -52,12 +53,38 @@ async function getOrCreateConversation(customerId) {
     }
   }
 
+  // ON CONFLICT handles the race where another concurrent request just
+  // inserted an open row for this customer; in that case we re-select it.
   const created = await query(
     `INSERT INTO conversations (customer_id, state, context_json)
-       VALUES ($1, 'idle', '{}'::jsonb) RETURNING *`,
+       VALUES ($1, 'idle', '{}'::jsonb)
+       ON CONFLICT (customer_id) WHERE state <> 'closed' DO NOTHING
+       RETURNING *`,
     [customerId],
   );
-  return created.rows[0];
+  if (created.rows.length) return created.rows[0];
+
+  const reselected = await query(
+    `SELECT * FROM conversations
+       WHERE customer_id = $1 AND state <> 'closed'
+       ORDER BY updated_at DESC LIMIT 1`,
+    [customerId],
+  );
+  return reselected.rows[0];
+}
+
+// Inserts a row in processed_messages; returns true if this is the first time
+// we've seen this message_id (i.e. caller should process it), false if it's a
+// duplicate that some prior request already handled.
+async function markMessageProcessed(messageId) {
+  if (!messageId) return true;
+  const r = await query(
+    `INSERT INTO processed_messages (message_id) VALUES ($1)
+       ON CONFLICT (message_id) DO NOTHING
+       RETURNING message_id`,
+    [messageId],
+  );
+  return r.rows.length > 0;
 }
 
 async function saveConversation(conv) {
@@ -104,6 +131,7 @@ async function bookSlotAndCreateJob({ customerId, jobType, address, urgency, slo
     await client.query('BEGIN');
 
     let scheduledTime = null;
+    let bookedSlot = null;
     if (slotId) {
       const slot = await client.query(
         `SELECT id, date, time_slot, is_booked FROM availability WHERE id = $1 FOR UPDATE`,
@@ -112,7 +140,8 @@ async function bookSlotAndCreateJob({ customerId, jobType, address, urgency, slo
       if (!slot.rows.length || slot.rows[0].is_booked) {
         throw new Error('SLOT_TAKEN');
       }
-      scheduledTime = `${slot.rows[0].date.toISOString().slice(0, 10)} ${slot.rows[0].time_slot}`;
+      bookedSlot = slot.rows[0];
+      scheduledTime = `${bookedSlot.date.toISOString().slice(0, 10)} ${bookedSlot.time_slot}`;
     }
 
     const job = await client.query(
@@ -129,7 +158,9 @@ async function bookSlotAndCreateJob({ customerId, jobType, address, urgency, slo
     }
 
     await client.query('COMMIT');
-    return job.rows[0];
+    // Return the slot row from inside the transaction so callers render the
+    // confirmation label from the authoritative booking, not stale state.
+    return { ...job.rows[0], slot: bookedSlot };
   } catch (e) {
     await client.query('ROLLBACK');
     throw e;
@@ -145,6 +176,7 @@ module.exports = {
   updateCustomerName,
   getOrCreateConversation,
   saveConversation,
+  markMessageProcessed,
   getPriceRange,
   getAvailableSlots,
   bookSlotAndCreateJob,

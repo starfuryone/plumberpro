@@ -6,23 +6,24 @@ const webhookRoutes = require('./routes/webhook');
 const { handleIncoming } = require('./services/conversation');
 
 const app = express();
-// Capture the raw request body so the webhook route can verify Meta's
-// x-hub-signature-256 HMAC. Express otherwise discards it after parsing JSON.
+// Capture the raw request body so webhook routes can verify HMAC signatures
+// (e.g. Meta's x-hub-signature-256 if WhatsApp is re-enabled). Express
+// otherwise discards it after parsing JSON.
 app.use(express.json({
   limit: '1mb',
   verify: (req, _res, buf) => { req.rawBody = buf; },
 }));
 
 // Health check.
-app.get('/', (_req, res) => res.json({ ok: true, service: 'plumber-whatsapp-assistant' }));
+app.get('/', (_req, res) => res.json({ ok: true, service: 'plumberpro-assistant' }));
 app.get('/health', (_req, res) => res.json({ ok: true, ts: new Date().toISOString() }));
 
-// Meta webhook routes.
+// Channel webhook routes (SMS via Brevo; WhatsApp kept commented for later).
 app.use('/webhook', webhookRoutes);
 
 // --- Dev-only test endpoint ----------------------------------------------
-// POST { phone, text, name? } to simulate an incoming WhatsApp message.
-// Useful for local testing without a real Meta webhook.
+// POST { phone, text, name? } to simulate an incoming SMS message.
+// Useful for local testing without a real Brevo webhook.
 if (process.env.NODE_ENV !== 'production') {
   app.post('/dev/simulate', async (req, res) => {
     const { phone, text, name } = req.body || {};
