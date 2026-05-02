@@ -23,6 +23,21 @@ CREATE TABLE IF NOT EXISTS conversations (
 CREATE INDEX IF NOT EXISTS idx_conversations_customer ON conversations(customer_id);
 CREATE INDEX IF NOT EXISTS idx_conversations_state ON conversations(state);
 
+-- Only one open (non-closed) conversation per customer. Prevents the race where
+-- two concurrent webhooks each insert a fresh conversation row.
+CREATE UNIQUE INDEX IF NOT EXISTS uniq_open_conversation_per_customer
+  ON conversations (customer_id) WHERE state <> 'closed';
+
+-- Idempotency log for inbound webhook messages. Meta retries on any non-2xx
+-- response or timeout; deduping on message_id ensures we process each exactly
+-- once. Old rows can be pruned by a cron job (>48h old).
+CREATE TABLE IF NOT EXISTS processed_messages (
+  message_id  VARCHAR(128) PRIMARY KEY,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_processed_messages_created ON processed_messages(created_at);
+
 CREATE TABLE IF NOT EXISTS jobs (
   id              SERIAL PRIMARY KEY,
   customer_id     INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,

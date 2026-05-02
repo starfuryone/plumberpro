@@ -6,7 +6,12 @@ const webhookRoutes = require('./routes/webhook');
 const { handleIncoming } = require('./services/conversation');
 
 const app = express();
-app.use(express.json({ limit: '1mb' }));
+// Capture the raw request body so the webhook route can verify Meta's
+// x-hub-signature-256 HMAC. Express otherwise discards it after parsing JSON.
+app.use(express.json({
+  limit: '1mb',
+  verify: (req, _res, buf) => { req.rawBody = buf; },
+}));
 
 // Health check.
 app.get('/', (_req, res) => res.json({ ok: true, service: 'plumber-whatsapp-assistant' }));

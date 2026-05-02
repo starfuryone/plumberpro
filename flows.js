@@ -143,7 +143,9 @@ async function continueFlow(message, conv, customer) {
       }
       setState(conv, 'closed', { last_job_id: job.id });
       const { formatSlotLabel } = require('./booking');
-      return `Booked for ${formatSlotLabel(slot)}. We'll text you before arrival.`;
+      // Use the slot returned from inside the booking transaction so the
+      // confirmation label always matches what was actually committed.
+      return `Booked for ${formatSlotLabel(job.slot || slot)}. We'll text you before arrival.`;
     }
 
     default: {

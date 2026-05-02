@@ -1,23 +1,44 @@
 // services/booking.js — slot formatting & booking helpers.
 const { getAvailableSlots, bookSlotAndCreateJob, getPriceRange } = require('../db');
 
-const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const TZ = process.env.BUSINESS_TIMEZONE || 'America/New_York';
 
+// Returns the YYYY-MM-DD calendar date in the business timezone.
+function toBusinessDateString(date) {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: TZ,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(date);
+}
+
+// Renders a slot like "Today 2PM" / "Tomorrow 9AM" / "Tue 1PM" in the business
+// timezone. The `slot.date` from Postgres comes back as a JS Date whose UTC
+// midnight represents the calendar date stored in the DB; we normalize via the
+// YYYY-MM-DD string to avoid TZ-shift bugs near midnight.
 function formatSlotLabel(slot) {
-  const d = new Date(slot.date);
-  const day = DAY_NAMES[d.getUTCDay()];
+  const slotDateStr = typeof slot.date === 'string'
+    ? slot.date.slice(0, 10)
+    : toBusinessDateString(new Date(slot.date));
+  const todayStr = toBusinessDateString(new Date());
+  const tomorrow = new Date();
+  tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+  const tomorrowStr = toBusinessDateString(tomorrow);
+
+  let dayLabel;
+  if (slotDateStr === todayStr) {
+    dayLabel = 'Today';
+  } else if (slotDateStr === tomorrowStr) {
+    dayLabel = 'Tomorrow';
+  } else {
+    // Construct an unambiguous Date at noon UTC for that calendar date, then
+    // ask Intl for the weekday in the business TZ.
+    const d = new Date(`${slotDateStr}T12:00:00Z`);
+    dayLabel = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short' }).format(d);
+  }
+
   const [h] = slot.time_slot.split(':').map(Number);
   const ampm = h >= 12 ? 'PM' : 'AM';
   const hour12 = h % 12 || 12;
-  // Show "Today" / "Tomorrow" when relevant
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const slotDate = new Date(d);
-  slotDate.setHours(0, 0, 0, 0);
-  const dayDelta = Math.round((slotDate - today) / (1000 * 60 * 60 * 24));
-  let dayLabel = day;
-  if (dayDelta === 0) dayLabel = 'Today';
-  else if (dayDelta === 1) dayLabel = 'Tomorrow';
   return `${dayLabel} ${hour12}${ampm}`;
 }
 
