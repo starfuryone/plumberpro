@@ -36,7 +36,7 @@ function appendHistory(conv, role, content) {
 
 async function startEmergencyFlow(conv) {
   setState(conv, 'emergency_address', { flow: 'emergency', urgency: 'emergency' });
-  return "🚨 Emergency noted. What's your address?";
+  return "🚨 That sounds urgent. What's your address?";
 }
 
 async function startBookingFlow(conv) {
@@ -60,7 +60,7 @@ async function handleQuote(message, conv) {
   const human = jobType === 'general'
     ? `Most jobs run ${range} depending on the situation.`
     : `${jobType.replace('_', ' ')} usually runs ${range}.`;
-  return `${human} Want me to book a visit?`;
+  return `${human} Want to book a visit, or send a photo for a better estimate?`;
 }
 
 // --- Continue flow (per state) --------------------------------------------
@@ -97,6 +97,10 @@ async function continueFlow(message, conv, customer) {
 
     case 'quote_offer_book': {
       const m = message.trim().toLowerCase();
+      if (/\b(photo|picture|pic|image|send.*photo)\b/.test(m)) {
+        setState(conv, 'idle');
+        return "Go ahead and send a photo — a technician will review it and follow up with a tighter estimate.";
+      }
       const yes = /^(y|yes|sure|ok|okay|please|book|yep|yeah|si|sí)\b/.test(m);
       if (yes) return startBookingFlow(conv);
       if (/\b(no|not now|later)\b/.test(m)) {
